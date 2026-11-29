@@ -2176,6 +2176,7 @@ func (h *Home) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Started here, not earlier: gitWorker and the bootstrap probe both
 		// touch repoLastHotAt unlocked, and bootstrap is done by now.
 		go h.gitWorker()
+		go h.ticketStatusWorker()
 		h.startAccountWorker()
 		return h, nil
 
@@ -2198,6 +2199,7 @@ func (h *Home) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// branch/dirty/PR would stay blank for the whole process lifetime.
 			// No bootstrap probe runs here, so the repoLastHotAt reasoning holds.
 			go h.gitWorker()
+			go h.ticketStatusWorker()
 			h.startAccountWorker()
 		}
 		if h.launchpadActive() {

@@ -602,16 +602,8 @@ func renderCheckoutHeader(item SidebarItem, repoInfo *git.RepoInfo, width int, s
 		prBadge = " " + renderPRBadge(repoInfo.PR, selected)
 	}
 
-	summary := ""
-	if ShowStatusPills {
-		summary = renderStatusSummary(item.StatusCounts)
-	}
+	// Worktree rows carry no status pill: the Jira status chip takes that slot.
 	summarySuffix := ""
-	if summary != "" {
-		summarySuffix = "  " + summary
-	}
-	// A snoozed checkout shows its countdown instead of a pill (every child is
-	// muted, so the pill is empty anyway).
 	if s := renderGroupSnooze(item.GroupSnooze); s != "" {
 		summarySuffix = s
 	}
@@ -621,6 +613,10 @@ func renderCheckoutHeader(item SidebarItem, repoInfo *git.RepoInfo, width int, s
 	// must never be hidden by a snooze.
 	if item.RemovalFailed {
 		summarySuffix += "  " + ErrorStyle.Render("✕ removal failed — d to retry")
+	}
+	if st, ok := ticketStatusFor(item.RepoPath, repoInfo.Branch); ok {
+		room := width - 6 - ansi.StringWidth(dirty+prBadge+summarySuffix)
+		summarySuffix = ticketChip(st, room) + summarySuffix
 	}
 
 	if selected {
@@ -834,40 +830,35 @@ func renderPendingItem(pw *PendingWorkspace, width int, selected bool) string {
 	return fmt.Sprintf("    %s %s", styledSpinner, styledTitle)
 }
 
-// prBadgeText returns the raw badge text ("#N" or "#N ✕↩") without styling;
+// prBadgeText returns the raw badge text ("#N" or "#N ↩") without styling;
 // callers wrap it in the selection bg or per-state PR color.
 func prBadgeText(pr *github.PR) string {
 	if pr == nil || pr.State == "CLOSED" {
 		return ""
 	}
 	badge := fmt.Sprintf("#%d", pr.Number)
+	// Merged, failed CI and conflicts carry no glyph: the badge colour already
+	// says it (purple, red), and the glyphs were not self-explanatory.
 	if pr.State == "MERGED" {
-		return badge + " ⇡"
+		return badge
 	}
 	if pr.IsDraft {
-		// Draft = work-in-progress: dotted-circle prefix marks it, CI failure
-		// still surfaces, but review/approval glyphs don't apply to a draft.
-		if pr.CIStatus == "FAILURE" {
-			return "◌ " + badge + " ✕"
-		}
+		// Draft = work-in-progress: dotted-circle prefix marks it; review and
+		// approval glyphs don't apply to a draft.
 		return "◌ " + badge
 	}
 	var icons string
-	if pr.CIStatus == "FAILURE" {
-		icons += "✕"
-	}
-	if pr.HasConflicts {
-		icons += "⚠"
-	}
+	needsFix := pr.CIStatus == "FAILURE" || pr.HasConflicts
 	if pr.ReviewDecision == "CHANGES_REQUESTED" || pr.UnresolvedThreads > 0 {
 		icons += "↩"
+		needsFix = true
 	}
-	if icons == "" && pr.ReadyToMerge() {
+	if !needsFix && pr.ReadyToMerge() {
 		icons = "✓"
 	}
 	// Nothing to fix: name what the PR is waiting on, so a yellow badge says
 	// whether it's CI or a reviewer holding it up.
-	if icons == "" {
+	if !needsFix && icons == "" {
 		if pr.CIStatus == "PENDING" {
 			icons += "◔"
 		}

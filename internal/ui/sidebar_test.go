@@ -146,7 +146,7 @@ func TestPRBadge_WaitingOnCIVsReview(t *testing.T) {
 		{"both", &github.PR{Number: 3, State: "OPEN", CIStatus: "PENDING", ReviewDecision: "REVIEW_REQUIRED"}, "#3 ◔⌕"},
 		{"approved, CI running", &github.PR{Number: 4, State: "OPEN", CIStatus: "PENDING", ReviewDecision: "APPROVED"}, "#4 ◔"},
 		// A problem outranks a wait: only the thing to fix is shown.
-		{"CI failed, awaiting review", &github.PR{Number: 5, State: "OPEN", CIStatus: "FAILURE", ReviewDecision: "REVIEW_REQUIRED"}, "#5 ✕"},
+		{"CI failed, awaiting review", &github.PR{Number: 5, State: "OPEN", CIStatus: "FAILURE", ReviewDecision: "REVIEW_REQUIRED"}, "#5"},
 		{"threads, CI running", &github.PR{Number: 6, State: "OPEN", CIStatus: "PENDING", UnresolvedThreads: 1}, "#6 ↩"},
 	}
 	for _, tc := range cases {
@@ -182,6 +182,24 @@ func TestPRBadge_MergeBlockedIsNotReady(t *testing.T) {
 	}
 }
 
+func TestPRBadge_NoGlyphForFailMergeConflict(t *testing.T) {
+	cases := []struct {
+		name string
+		pr   *github.PR
+		want string
+	}{
+		{"CI failed", &github.PR{Number: 1, State: "OPEN", CIStatus: "FAILURE"}, "#1"},
+		{"conflicts", &github.PR{Number: 2, State: "OPEN", HasConflicts: true, ReviewDecision: "REVIEW_REQUIRED"}, "#2"},
+		{"merged", &github.PR{Number: 3, State: "MERGED"}, "#3"},
+		{"CI failed plus threads", &github.PR{Number: 4, State: "OPEN", CIStatus: "FAILURE", UnresolvedThreads: 2}, "#4 ↩"},
+	}
+	for _, tc := range cases {
+		if got := prBadgeText(tc.pr); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestPRBadge_Draft(t *testing.T) {
 	draft := &github.PR{Number: 133, State: "OPEN", IsDraft: true}
 	if got := prBadgeText(draft); got != "◌ #133" {
@@ -191,10 +209,10 @@ func TestPRBadge_Draft(t *testing.T) {
 		t.Errorf("draft badge color = %v, want PRDraftStyle (dim)", got)
 	}
 
-	// CI failure still surfaces on a draft; review/approval glyphs do not.
+	// A draft's CI failure shows in colour only; review/approval glyphs do not apply.
 	draftFail := &github.PR{Number: 135, State: "OPEN", IsDraft: true, CIStatus: "FAILURE"}
-	if got := prBadgeText(draftFail); got != "◌ #135 ✕" {
-		t.Errorf("failing-draft badge: got %q, want %q", got, "◌ #135 ✕")
+	if got := prBadgeText(draftFail); got != "◌ #135" {
+		t.Errorf("failing-draft badge: got %q, want %q", got, "◌ #135")
 	}
 
 	// Approval on a draft is ignored — no ✓, stays gray.
