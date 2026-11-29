@@ -105,7 +105,8 @@ func ticketChip(st ticketStatus, room int) string {
 		return ""
 	}
 	style := DimStyle.Foreground(statusColor(st.Name))
-	return "  " + style.Render(ansi.Truncate(shortStatus(st.Name), w, "…"))
+	// The angle marks make the chip easy to spot among branch names and badges.
+	return "  " + style.Render("‹"+ansi.Truncate(shortStatus(st.Name), w-2, "…")+"›")
 }
 
 // ticketStatusWorker runs on its own goroutine, apart from gitWorker, so a slow
