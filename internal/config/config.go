@@ -148,6 +148,11 @@ type Config struct {
 	ChevronStyle       string `json:"chevron_style,omitempty"`        // "triangle" (default ▾▸) or "plusminus" (−+)
 	SidebarDensity     string `json:"sidebar_density,omitempty"`      // "normal" (default) or "compact" (no inter-group gap)
 
+	// JiraProjects is the fallback list of Jira project keys for a checkout whose
+	// own .fleet.json / .fleet.local.json names none. Only the sidebar's
+	// per-worktree Jira status chip reads it.
+	JiraProjects []string `json:"jira_projects,omitempty"`
+
 	// AnalyticsConsentSeen is true once the user has been shown the
 	// first-launch consent prompt and answered it (either way). When false,
 	// the TUI shows the prompt before initializing analytics.

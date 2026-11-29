@@ -602,16 +602,8 @@ func renderCheckoutHeader(item SidebarItem, repoInfo *git.RepoInfo, width int, s
 		prBadge = " " + renderPRBadge(repoInfo.PR, selected)
 	}
 
-	summary := ""
-	if ShowStatusPills {
-		summary = renderStatusSummary(item.StatusCounts)
-	}
+	// Worktree rows carry no status pill: the Jira status chip takes that slot.
 	summarySuffix := ""
-	if summary != "" {
-		summarySuffix = "  " + summary
-	}
-	// A snoozed checkout shows its countdown instead of a pill (every child is
-	// muted, so the pill is empty anyway).
 	if s := renderGroupSnooze(item.GroupSnooze); s != "" {
 		summarySuffix = s
 	}
@@ -621,6 +613,10 @@ func renderCheckoutHeader(item SidebarItem, repoInfo *git.RepoInfo, width int, s
 	// must never be hidden by a snooze.
 	if item.RemovalFailed {
 		summarySuffix += "  " + ErrorStyle.Render("✕ removal failed — d to retry")
+	}
+	if st, ok := ticketStatusFor(item.RepoPath, repoInfo.Branch); ok {
+		room := width - 6 - ansi.StringWidth(dirty+prBadge+summarySuffix)
+		summarySuffix = ticketChip(st, room) + summarySuffix
 	}
 
 	if selected {
