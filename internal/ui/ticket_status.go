@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"image/color"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -72,6 +73,29 @@ var statusAbbrev = strings.NewReplacer(
 
 func shortStatus(name string) string { return statusAbbrev.Replace(name) }
 
+// statusColor picks the chip colour from the status name. Jira puts nearly every
+// working status in one category, so the category cannot tell them apart. Blocked
+// is checked before QA and pre-release before QA, so "QA-Blocked" is red and
+// "Pre-Release QA" is orange. Anything unknown (To Do, Backlog, Ready ...) stays dim.
+func statusColor(name string) color.Color {
+	n := strings.ToLower(name)
+	switch {
+	case strings.Contains(n, "blocked"):
+		return ColorRed
+	case strings.Contains(n, "pre-release"), strings.Contains(n, "wait"):
+		return ColorOrange
+	case strings.Contains(n, "qa"):
+		return ColorYellow
+	case strings.Contains(n, "code review"):
+		return ColorPurple
+	case strings.Contains(n, "progress"):
+		return ColorBlue
+	case strings.Contains(n, "production"), strings.Contains(n, "done"):
+		return ColorGreen
+	}
+	return ColorTextDim
+}
+
 // ticketChip renders the status chip, or "" when there is no room. room is the
 // width left on the row once the other badges are placed.
 func ticketChip(st ticketStatus, room int) string {
@@ -79,10 +103,7 @@ func ticketChip(st ticketStatus, room int) string {
 	if w < 4 {
 		return ""
 	}
-	style := DimStyle
-	if st.Category == ticket.StateStarted {
-		style = style.Foreground(ColorBlue)
-	}
+	style := DimStyle.Foreground(statusColor(st.Name))
 	return "  " + style.Render(ansi.Truncate(shortStatus(st.Name), w, "…"))
 }
 

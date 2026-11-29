@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"image/color"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -170,6 +171,26 @@ func TestShortStatus(t *testing.T) {
 	for in, want := range cases {
 		if got := shortStatus(in); got != want {
 			t.Errorf("shortStatus(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestStatusColor(t *testing.T) {
+	cases := map[string]color.Color{
+		"In Progress":              ColorBlue,
+		"Code review":              ColorPurple,
+		"QA":                       ColorYellow,
+		"QA-Blocked":               ColorRed,
+		"Pre-Release QA":           ColorOrange,
+		"Pre-Release Code review":  ColorOrange,
+		"Wait new release":         ColorOrange,
+		"In Production":            ColorGreen,
+		"Ready for Prioritization": ColorTextDim,
+		"Backlog":                  ColorTextDim,
+	}
+	for name, want := range cases {
+		if got := statusColor(name); got != want {
+			t.Errorf("statusColor(%q) = %v, want %v", name, got, want)
 		}
 	}
 }
