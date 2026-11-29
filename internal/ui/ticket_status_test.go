@@ -57,7 +57,7 @@ func TestCheckoutHeader_NoChipForOtherBranchOrNoStatus(t *testing.T) {
 
 func TestTicketChip_RoomRules(t *testing.T) {
 	st := ticketStatus{Name: "Pre-Release Code review"}
-	if got := ansi.Strip(ticketChip(st, 60)); got != "  ‹Pre-Rel CR›" {
+	if got := ansi.Strip(ticketChip(st, 60)); got != "  <<Pre-Rel CR>>" {
 		t.Errorf("long name is shortened, got %q", got)
 	}
 	long := ticketStatus{Name: "A Very Long Unknown Status Name"}

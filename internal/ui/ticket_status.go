@@ -101,12 +101,12 @@ func statusColor(name string) color.Color {
 // width left on the row once the other badges are placed.
 func ticketChip(st ticketStatus, room int) string {
 	w := min(ticketChipMaxW, room-ticketChipLabelFloor-2)
-	if w < 4 {
+	if w < 6 {
 		return ""
 	}
 	style := DimStyle.Foreground(statusColor(st.Name))
-	// The angle marks make the chip easy to spot among branch names and badges.
-	return "  " + style.Render("‹"+ansi.Truncate(shortStatus(st.Name), w-2, "…")+"›")
+	// The double angle marks make the chip easy to spot among branch names and badges.
+	return "  " + style.Render("<<"+ansi.Truncate(shortStatus(st.Name), w-4, "…")+">>")
 }
 
 // ticketStatusWorker runs on its own goroutine, apart from gitWorker, so a slow
@@ -140,7 +140,7 @@ func (h *Home) ticketStatusCycle() {
 	next := make(map[string]ticketStatus)
 	pending := map[string][]string{} // ticket key -> checkouts waiting on a fetch
 
-	for _, repo := range h.uniqueRepoPathsFromSessions(sessions) {
+	for repo := range session.GroupByRepo(sessions) {
 		info := gitSnap[repo]
 		if info == nil || info.Branch == "" {
 			continue
