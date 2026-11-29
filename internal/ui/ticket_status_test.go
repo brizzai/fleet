@@ -163,7 +163,7 @@ func TestShortStatus(t *testing.T) {
 		"QA-Blocked":               "QA-Blk",
 		"Ready for Prioritization": "Ready Prio",
 		"Ready for Development":    "Ready Dev",
-		"In Production":            "In Prod",
+		"In Production":            "Prod",
 		"Wait new release":         "Wait new Rel",
 		"QA":                       "QA",
 		"Backlog":                  "Backlog",

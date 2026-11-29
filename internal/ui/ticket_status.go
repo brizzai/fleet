@@ -58,6 +58,7 @@ func ticketStatusFor(repo, branch string) (ticketStatus, bool) {
 // statusAbbrev shortens words common in Jira status names so the chip fits the
 // narrow sidebar. Unknown statuses keep their words and are only truncated.
 var statusAbbrev = strings.NewReplacer(
+	"In Production", "Prod",
 	"Ready for ", "Ready ",
 	"Prioritization", "Prio",
 	"Development", "Dev",
