@@ -31,7 +31,7 @@ func TestCheckoutHeader_ShowsJiraStatusAndNoPill(t *testing.T) {
 		StatusCounts: map[session.Status]int{session.StatusRunning: 2, session.StatusWaiting: 1},
 	}
 	row := ansi.Strip(renderCheckoutHeader(item, &git.RepoInfo{Branch: "HL-1-fix"}, 70, false))
-	if !strings.Contains(row, "In Progress") {
+	if !strings.Contains(row, "In Prog") {
 		t.Errorf("row %q has no Jira status", row)
 	}
 	if strings.ContainsAny(row, "●◐✕") {
@@ -45,7 +45,7 @@ func TestCheckoutHeader_NoChipForOtherBranchOrNoStatus(t *testing.T) {
 		"/s": {Key: "HL-2", Branch: "HL-2-x"},
 	})
 	moved := ansi.Strip(renderCheckoutHeader(SidebarItem{RepoPath: "/r"}, &git.RepoInfo{Branch: "HL-9-other"}, 70, false))
-	if strings.Contains(moved, "In Progress") {
+	if strings.Contains(moved, "In Prog") {
 		t.Errorf("chip shown for a different branch: %q", moved)
 	}
 	unfetched := ansi.Strip(renderCheckoutHeader(SidebarItem{RepoPath: "/s"}, &git.RepoInfo{Branch: "HL-2-x"}, 70, false))
@@ -56,8 +56,12 @@ func TestCheckoutHeader_NoChipForOtherBranchOrNoStatus(t *testing.T) {
 
 func TestTicketChip_RoomRules(t *testing.T) {
 	st := ticketStatus{Name: "Pre-Release Code review"}
-	if got := ansi.Strip(ticketChip(st, 60)); got != "  Pre-Release Code …" {
-		t.Errorf("long name is capped at %d cells, got %q", ticketChipMaxW, got)
+	if got := ansi.Strip(ticketChip(st, 60)); got != "  Pre-Rel CR" {
+		t.Errorf("long name is shortened, got %q", got)
+	}
+	long := ticketStatus{Name: "A Very Long Unknown Status Name"}
+	if got := ansi.Strip(ticketChip(long, 60)); ansi.StringWidth(got) != ticketChipMaxW+2 {
+		t.Errorf("unknown long name is capped at %d cells, got %q", ticketChipMaxW, got)
 	}
 	if got := ticketChip(st, ticketChipLabelFloor+5); got != "" {
 		t.Errorf("too little room must drop the chip, got %q", got)
@@ -146,5 +150,26 @@ func TestTicketStatusCycle_FetchesOncePerKeyAndGatesRetries(t *testing.T) {
 	}
 	if st, ok := ticketStatusFor("/nonexistent/a", "HL-7-first"); !ok || st.Name != "Code review" {
 		t.Errorf("last known status must survive a failed fetch, got %+v, %v", st, ok)
+	}
+}
+
+func TestShortStatus(t *testing.T) {
+	cases := map[string]string{
+		"In Progress":              "In Prog",
+		"Code review":              "CR",
+		"Pre-Release Code review":  "Pre-Rel CR",
+		"Pre-Release QA":           "Pre-Rel QA",
+		"QA-Blocked":               "QA-Blk",
+		"Ready for Prioritization": "Ready Prio",
+		"Ready for Development":    "Ready Dev",
+		"In Production":            "In Prod",
+		"Wait new release":         "Wait new Rel",
+		"QA":                       "QA",
+		"Backlog":                  "Backlog",
+	}
+	for in, want := range cases {
+		if got := shortStatus(in); got != want {
+			t.Errorf("shortStatus(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

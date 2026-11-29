@@ -54,6 +54,24 @@ func ticketStatusFor(repo, branch string) (ticketStatus, bool) {
 	return st, true
 }
 
+// statusAbbrev shortens words common in Jira status names so the chip fits the
+// narrow sidebar. Unknown statuses keep their words and are only truncated.
+var statusAbbrev = strings.NewReplacer(
+	"Ready for ", "Ready ",
+	"Prioritization", "Prio",
+	"Development", "Dev",
+	"Pre-Release", "Pre-Rel",
+	"Release", "Rel",
+	"release", "Rel",
+	"Production", "Prod",
+	"Progress", "Prog",
+	"Code review", "CR",
+	"Code Review", "CR",
+	"Blocked", "Blk",
+)
+
+func shortStatus(name string) string { return statusAbbrev.Replace(name) }
+
 // ticketChip renders the status chip, or "" when there is no room. room is the
 // width left on the row once the other badges are placed.
 func ticketChip(st ticketStatus, room int) string {
@@ -65,7 +83,7 @@ func ticketChip(st ticketStatus, room int) string {
 	if st.Category == ticket.StateStarted {
 		style = style.Foreground(ColorBlue)
 	}
-	return "  " + style.Render(ansi.Truncate(st.Name, w, "…"))
+	return "  " + style.Render(ansi.Truncate(shortStatus(st.Name), w, "…"))
 }
 
 // ticketStatusWorker runs on its own goroutine, apart from gitWorker, so a slow
