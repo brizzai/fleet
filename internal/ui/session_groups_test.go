@@ -981,3 +981,58 @@ func TestGroupDeleteDialogListsWhatGoesAndWhatStays(t *testing.T) {
 		}
 	}
 }
+
+// Inside a group, `d` on an origin header deletes only that group's sessions
+// there — the repo stays pinned and keeps its other sessions — so neither the
+// dialog nor the menu may promise to forget the whole origin. Outside a group
+// the origin delete really does forget it, and keeps saying so.
+func TestScopedOriginDeleteSaysWhatItDoes(t *testing.T) {
+	member := groupedSession(t, "member", "/tmp/grp-origin-words", "g1")
+	outside := session.NewSession("outside", "/tmp/grp-origin-words")
+	h := groupHome(t, member, outside)
+	repo := session.GetRepoRoot(member.ProjectPath)
+	h.pinnedRepos[repo] = true
+	origin := originOfIn(h.gitInfo(), repo)
+
+	h.confirmDeleteOrigin(SidebarItem{IsOriginHeader: true, OriginKey: origin, GroupID: "g1"})
+	view := ansi.Strip(h.confirmDialog.View())
+	for _, want := range []string{"Delete sessions in this group?", "Deletes 1 session(s) here", "No directories removed — repo kept", "Yes, delete these sessions"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("scoped origin dialog missing %q:\n%s", want, view)
+		}
+	}
+	for _, bad := range []string{"Forget entire origin", "un-tracked", "whole origin"} {
+		if strings.Contains(view, bad) {
+			t.Fatalf("scoped origin dialog still says %q:\n%s", bad, view)
+		}
+	}
+	h.confirmDialog.Hide()
+
+	h.confirmDeleteOrigin(SidebarItem{IsOriginHeader: true, OriginKey: origin})
+	if got := h.confirmDialog.title; got != "Forget entire origin?" {
+		t.Fatalf("top-level origin dialog title %q", got)
+	}
+	h.confirmDialog.Hide()
+
+	labelAt := func(groupID string) string {
+		for i, it := range h.flatItems {
+			if it.IsOriginHeader && it.GroupID == groupID {
+				h.cursor = i
+				_, items := h.originContextMenu()
+				for _, mi := range items {
+					if mi.ID == "delete_at_cursor" {
+						return mi.Label
+					}
+				}
+			}
+		}
+		t.Fatalf("no origin header with group %q", groupID)
+		return ""
+	}
+	if got := labelAt("g1"); got != "Delete Sessions Here" {
+		t.Fatalf("menu inside the group says %q", got)
+	}
+	if got := labelAt(""); got != "Forget Origin Group" {
+		t.Fatalf("menu at the top level says %q", got)
+	}
+}
