@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.51.0] - 2026-12-18
+
+### Highlights
+
+- **Session groups** — You can now gather the sessions working on one thing (a ticket across three repos) into one sidebar section: `.` → "Move to Group…" groups a session, `R` on a group header renames it, and `d` deletes the group's sessions and worktrees. Turn on Settings → "Group sessions agents start" and the worktrees an agent spins up with `fleet wt` join its group on their own.
+
+### Added
+
+- **Session groups** — You can now gather the sessions working on one thing (a ticket across three repos) into one sidebar section: `.` → "Move to Group…" groups a session, `R` on a group header renames it, and `d` deletes the group's sessions and worktrees. Turn on Settings → "Group sessions agents start" and the worktrees an agent spins up with `fleet wt` join its group on their own.
+
 ## [2.50.0] - 2026-11-23
 
 ### Improved
@@ -818,7 +828,8 @@ Initial open-source release.
 - `/ship` release workflow — comment `/ship` on any issue or PR to release
 - Changelog check on PRs with `/no-changelog` escape hatch
 
-[Unreleased]: https://github.com/brizzai/fleet/compare/v2.50.0...HEAD
+[Unreleased]: https://github.com/brizzai/fleet/compare/v2.51.0...HEAD
+[2.51.0]: https://github.com/brizzai/fleet/releases/tag/v2.51.0
 [2.50.0]: https://github.com/brizzai/fleet/releases/tag/v2.50.0
 [2.49.1]: https://github.com/brizzai/fleet/releases/tag/v2.49.1
 [2.49.0]: https://github.com/brizzai/fleet/releases/tag/v2.49.0
