@@ -75,9 +75,15 @@ type Config struct {
 	// its own rule (worktrees get `git worktree remove`, the main repo's folder
 	// is kept). False: nothing is removed from disk — every checkout is just
 	// un-tracked.
-	OriginDeleteRemovesWorktrees *bool  `json:"origin_delete_removes_worktrees,omitempty"`
-	EnterMode                    string `json:"enter_mode,omitempty"`       // "attach" or "split"
-	StatusIndicator              string `json:"status_indicator,omitempty"` // "icon" (default) or "bar"
+	OriginDeleteRemovesWorktrees *bool `json:"origin_delete_removes_worktrees,omitempty"`
+	// AutoGroupSessions lets a session started from inside another one — `fleet
+	// wt`/`fleet add` run by an agent — join its parent's session group, pulling
+	// the parent into a new group if it has none. Default false: grouping then
+	// happens only when someone asks for it (`--group`, "Move to Group…"), so a
+	// user who never wanted groups keeps the sidebar they had.
+	AutoGroupSessions *bool  `json:"auto_group_sessions,omitempty"`
+	EnterMode         string `json:"enter_mode,omitempty"`       // "attach" or "split"
+	StatusIndicator   string `json:"status_indicator,omitempty"` // "icon" (default) or "bar"
 	// TelemetryMode is the three-way telemetry preference: "full" (usage +
 	// git name/email), "minimal" (the same usage, anonymously), or "off"
 	// (nothing). Read via GetTelemetryMode, which migrates
@@ -560,6 +566,12 @@ func (c *Config) GetOriginDeleteRemovesWorktrees() bool {
 		return true
 	}
 	return *c.OriginDeleteRemovesWorktrees
+}
+
+// IsAutoGroupSessions reports whether a session started from inside another
+// joins its parent's group on its own (default: false).
+func (c *Config) IsAutoGroupSessions() bool {
+	return c.AutoGroupSessions != nil && *c.AutoGroupSessions
 }
 
 // GetEnterMode returns the configured Enter key mode ("attach" or "split").

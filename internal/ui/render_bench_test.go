@@ -40,7 +40,7 @@ func renderFixture15() ([]*session.Session, map[string]*git.RepoInfo) {
 }
 
 func renderSidebarFrame(sessions []*session.Session, infos map[string]*git.RepoInfo) string {
-	items := BuildFlatItems(sessions, nil, nil, "", nil, nil, nil, time.Time{},
+	items := BuildFlatItems(sessions, nil, nil, nil, "", nil, nil, nil, time.Time{},
 		func(string) string { return "" }, func(string) bool { return false })
 	return RenderSidebar(items, sessions, infos, nil, 0, 0, 64, 40, true)
 }

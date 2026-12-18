@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/brizzai/fleet/internal/agent"
 	"github.com/brizzai/fleet/internal/claudeaccount"
@@ -205,6 +208,7 @@ type launchOverrides struct {
 	prompt  string
 	model   string
 	effort  string
+	group   groupFlags
 }
 
 // launchNotes carries what a caller has already created and is keeping, so a
@@ -222,7 +226,10 @@ type launchNotes struct {
 // A failed SaveSession tears the tmux session down: the pane is already live
 // but nothing would ever point at it — the TUI can't list it, adopt it, or
 // offer to delete it.
-func launchSession(s *session.Session, ag agent.Type, o launchOverrides, storage *session.StateDB, notes launchNotes) {
+//
+// It returns the line describing which sidebar group the session joined ("" =
+// ungrouped), for the caller to print after its own confirmation.
+func launchSession(s *session.Session, ag agent.Type, o launchOverrides, storage *session.StateDB, notes launchNotes) string {
 	// A CLI-created session needs the agent's hooks installed for status
 	// detection, which normally only happens on TUI launch. Only the chosen
 	// agent's hooks are touched — never create a config dir for an agent that
@@ -260,6 +267,105 @@ func launchSession(s *session.Session, ag agent.Type, o launchOverrides, storage
 	// session, mirroring what the TUI does on session create.
 	if err := storage.PinRepo(session.GetRepoRoot(s.ProjectPath)); err != nil {
 		debuglog.Logger.Error("failed to pin repo", "repo", s.ProjectPath, "err", err)
+	}
+	// Grouped only once the session is running AND saved, and in one
+	// transaction with the child's own row: inheriting a group can move the
+	// *parent* into a fresh one, so any earlier — or any separate write —
+	// could leave the parent in a group with nothing it spawned.
+	return resolveLaunchGroup(storage, o.group, os.Getenv(session.InstanceIDEnvVar), s.ID)
+}
+
+// groupFlags is the parsed --group / --no-group pair, shared by `fleet add` and
+// `fleet worktree`.
+type groupFlags struct {
+	// name is --group: join the group with exactly this name, or create it.
+	name string
+	// none is --no-group: launch ungrouped even when run from inside a session.
+	none bool
+	// inherit is not a flag: it is the auto_group_sessions setting, which
+	// alone lets a session started from inside another join its group.
+	inherit bool
+}
+
+// registerGroupFlags binds --group and --no-group into g.
+func registerGroupFlags(fs *flag.FlagSet, g *groupFlags) {
+	fs.StringVar(&g.name, "group", "", "sidebar group to put the session in, joined by name or created (default: none, or with auto_group_sessions on, the group of the fleet session running this command)")
+	fs.BoolVar(&g.none, "no-group", false, "don't group the session with the fleet session running this command, even with auto_group_sessions on")
+}
+
+// validateGroupFlags rejects the combinations that can't mean anything. An
+// explicitly empty --group is refused rather than read as "no group": it is
+// almost always a substitution that expanded to nothing, and --no-group says
+// that on purpose.
+func validateGroupFlags(fs *flag.FlagSet, g *groupFlags) error {
+	var nameSet bool
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "group" {
+			nameSet = true
+		}
+	})
+	g.name = strings.TrimSpace(g.name)
+	if nameSet && g.name == "" {
+		return fmt.Errorf("-group was empty (use --no-group to launch ungrouped)")
+	}
+	if g.name != "" && g.none {
+		return fmt.Errorf("--group and --no-group conflict")
+	}
+	return nil
+}
+
+// resolveLaunchGroup puts a CLI-launched session (childID, already saved) in
+// its sidebar group and returns the line to print about it, if any.
+//
+// --group joins by name. Without it, nothing is grouped unless the user turned
+// on auto_group_sessions: grouping rearranges the sidebar, and an agent running
+// `fleet wt` must not do that for someone who never asked for groups. With it
+// on, every fleet pane exports its session id, so a session that runs `fleet
+// wt` through the skill is the parent of what it creates. The child joins the
+// parent's group — or, when the parent has none, a new group led by the
+// parent, which moves the parent into it too. A parent the user took out of a
+// group (Ungroup, "Remove from Group") is never pulled back in. Groups are
+// flat: a grandchild joins the same group.
+//
+// Never fatal. The session is already running and saved by the time this is
+// called, and a grouping failure costs a sidebar section, never the session.
+func resolveLaunchGroup(storage *session.StateDB, g groupFlags, parentID, childID string) string {
+	if g.none {
+		return ""
+	}
+	now := time.Now()
+	if g.name != "" {
+		_, created, err := storage.JoinNamedGroup(g.name, childID, now)
+		switch {
+		case err != nil:
+			fmt.Fprintf(os.Stderr, "Could not join group %q, left the session ungrouped: %v\n", g.name, err)
+			return ""
+		case created:
+			return fmt.Sprintf("Created group '%s'", g.name)
+		default:
+			return fmt.Sprintf("Joined group '%s'", g.name)
+		}
+	}
+	if parentID == "" || !g.inherit {
+		return ""
+	}
+	_, created, ok, err := storage.JoinLeadGroup(parentID, childID, now)
+	switch {
+	case errors.Is(err, session.ErrAutoGroupOptedOut):
+		debuglog.Logger.Info("parent was ungrouped by the user; left the child ungrouped", "parent", parentID)
+		return ""
+	case err != nil:
+		debuglog.Logger.Error("group inheritance failed; left ungrouped", "parent", parentID, "err", err)
+		return ""
+	case !ok:
+		// A stale id (the parent was deleted) or one from another state.db
+		// (FLEET_DEMO_PREFIX, a second install). Nothing to group with.
+		debuglog.Logger.Info("parent session not found; left ungrouped", "parent", parentID)
+		return ""
+	case created:
+		return "Grouped with the session that launched it (pass --no-group to opt out)"
+	default:
+		return "Joined the launching session's group (pass --no-group to opt out)"
 	}
 }
 

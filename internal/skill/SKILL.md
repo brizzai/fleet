@@ -69,8 +69,27 @@ someone made earlier, a scratch clone, a non-git folder — and prefer `fleet wt
 since a session sharing a tree with the one you're editing will collide with you.
 
 It takes the same session-shaping flags as `fleet wt`: `-p` (including `-p -` for stdin),
-`--agent`, `--account`, `--model`, `--effort`. Bare `fleet add` with no arguments prints
+`--agent`, `--account`, `--model`, `--effort`, `--group`, `--no-group`. Bare `fleet add` with no arguments prints
 usage rather than starting anything.
+
+## Session groups
+
+A sidebar group gathers sessions working on one thing (a ticket across three services)
+into one section. Grouping is the user's choice, never yours to make for them.
+
+- **Automatic grouping is a user setting, off by default** (`auto_group_sessions`). Only
+  when the user has turned it on does `fleet wt` or `fleet add` run from inside a fleet
+  session put the new session in **your session's group**. If you have no group yet, one
+  is created with you as its lead, and you move into it too. Sessions you start from a
+  session you started join the same group (groups never nest). If the user took a
+  session out of a group, its sessions are not grouped again automatically.
+- `--group <name>` puts the session in the group with exactly that name, creating it if
+  needed. **Pass it only when the user asks for a group**: it works whatever the setting
+  says, so passing it on your own opts the user into a sidebar they didn't ask for.
+- `--no-group` launches it ungrouped even when the setting is on, for unrelated work you
+  are handing off.
+- The command prints which group the session joined, if any. Grouping never fails a
+  launch: a grouping error costs the sidebar section, never the session.
 
 ## Choose the model and effort
 
@@ -209,7 +228,7 @@ running. The error says what to do instead. `restart` refuses to resume a Claude
 conversation with no transcript (one that never got a prompt has none, and the launch
 would fail with "No conversation found"); `--fresh` starts a new conversation.
 
-`fleet list` still prints id, title, status and path from fleet's database alone, without
+`fleet list` still prints id, title, status, group and path from fleet's database alone, without
 reading any pane.
 
 ## Two things not to do

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -10,15 +11,19 @@ import (
 	"strings"
 	"syscall"
 	"text/tabwriter"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/brizzai/fleet/internal/analytics"
 	"github.com/brizzai/fleet/internal/config"
 	"github.com/brizzai/fleet/internal/debuglog"
+	"github.com/brizzai/fleet/internal/git"
 	"github.com/brizzai/fleet/internal/migration"
 	"github.com/brizzai/fleet/internal/perfwatch"
 	"github.com/brizzai/fleet/internal/session"
 	"github.com/brizzai/fleet/internal/termkeys"
+	"github.com/brizzai/fleet/internal/ticket"
+	"github.com/brizzai/fleet/internal/ticketing"
 	"github.com/brizzai/fleet/internal/tmux"
 	"github.com/brizzai/fleet/internal/ui"
 	"github.com/brizzai/fleet/internal/update"
@@ -270,17 +275,94 @@ func runList() {
 		return
 	}
 
+	groups, err := storage.LoadGroups()
+	if err != nil {
+		groups = nil // the listing is still useful without the column filled in
+	}
+	labels := cliGroupLabels(groups, rows)
+
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tTITLE\tSTATUS\tPATH")
+	fmt.Fprintln(w, "ID\tTITLE\tSTATUS\tGROUP\tPATH")
 	for _, r := range rows {
 		// Show short ID.
 		shortID := r.ID
 		if len(shortID) > 12 {
 			shortID = shortID[:12]
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", shortID, r.Title, r.Status, r.ProjectPath)
+		group := labels[r.GroupID]
+		if group == "" {
+			group = "-"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", shortID, r.Title, r.Status, group, r.ProjectPath)
 	}
 	w.Flush()
+}
+
+// cliGroupLabels names each group for `fleet list`: its explicit name, else
+// its lead session's title — the same rule the sidebar applies, minus the
+// ticket prefix (which needs git and tracker config a listing shouldn't pay
+// for).
+func cliGroupLabels(groups []*session.Group, rows []*session.SessionRow) map[string]string {
+	titles := make(map[string]string, len(rows))
+	for _, r := range rows {
+		titles[r.ID] = r.Title
+	}
+	out := make(map[string]string, len(groups))
+	for _, g := range groups {
+		label := g.Name
+		if label == "" {
+			label = titles[g.LeadSessionID]
+		}
+		if label == "" {
+			label = "group " + g.ID
+		}
+		out[g.ID] = label
+	}
+	return out
+}
+
+// leadLabelWarmTimeout bounds the tracker warm-up leadLabel does before
+// `fleet remove` freezes a group label.
+const leadLabelWarmTimeout = 5 * time.Second
+
+// warmWithin runs warm and waits for it at most budget. The tracker warm-ups
+// take a context but their keychain reads don't honour it — they hold the
+// credential lock until the keychain helper's own timeout — so the deadline is
+// enforced here by walking away: the read finishes or dies with the process.
+// What leadLabel reads next (Keys, Available) is lock-free, so a warm-up still
+// running costs the ticket prefix, never a second wait.
+func warmWithin(budget time.Duration, warm func(context.Context)) {
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		warm(ctx)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
+// leadLabel is the label the TUI shows for a group this session leads: its
+// title, led by the ticket its branch carries. Same rule as Home.groupLabel —
+// the TUI reads the branch from its git cache, a one-shot command asks git —
+// so freezing it on removal keeps the "BRZ-12 · " the user was looking at.
+//
+// A one-shot process has read no keychain yet, so every tracker would report
+// itself unavailable, and Linear's default keys (the user's own teams) come
+// from an account reading: warm both first, as `fleet worktree --ticket` does.
+// Bounded and best effort — a tracker that can't answer costs the prefix, not
+// the removal. Only the lead of a group pays for it.
+func leadLabel(r *session.SessionRow) string {
+	warmWithin(leadLabelWarmTimeout, func(ctx context.Context) { _ = ticketing.WarmAccounts(ctx) })
+	root := session.GetRepoRoot(r.ProjectPath)
+	id := ""
+	if keys := ticketing.Keys(root); len(keys) > 0 {
+		id = ticket.IdentifierFromBranch(git.GetBranchName(root), keys)
+	}
+	return session.GroupLabelFromLead(r.Title, id)
 }
 
 // runRemove deletes a session: kills its tmux session and drops its row. The
@@ -312,10 +394,31 @@ func runRemove(selector string) {
 		os.Exit(1)
 	}
 
+	// A group this session led keeps the label it was showing rather than
+	// renaming itself after whichever member survives. Worked out BEFORE the
+	// kill: it can wait on a tracker, and a Ctrl+C during that wait must not
+	// leave a row behind whose tmux session is already gone. A named group
+	// keeps its name anyway (RetireGroupLead ignores the label), so only an
+	// unnamed one pays for the lookup.
+	groups, _ := storage.LoadGroups()
+	label := ""
+	for _, g := range groups {
+		if g.LeadSessionID == match.ID && g.Name == "" {
+			label = leadLabel(match)
+			break
+		}
+	}
+
 	// Kill tmux session if alive.
 	ts := tmux.ReconnectSession(match.TmuxSession, match.Title, match.ProjectPath)
 	if ts.Exists() {
 		_ = ts.Kill()
+	}
+
+	for _, g := range groups {
+		if g.LeadSessionID == match.ID {
+			_ = storage.RetireGroupLead(g.ID, label)
+		}
 	}
 
 	if err := storage.DeleteSession(match.ID); err != nil {
@@ -347,12 +450,17 @@ func printUsage() {
 Usage:
   fleet              Launch TUI
   fleet add [path]   Add a new session in a directory (default: current)
-                           (--agent, --account, --prompt, --model, --effort)
+                           (--agent, --account, --prompt, --model, --effort,
+                            --group, --no-group)
   fleet list         List all sessions
   fleet remove <session>  Remove a session
   fleet worktree <branch>  Create a git worktree and start a session in it
                            (--base, --path, --agent, --account, --no-session,
-                            --prompt, --ticket, --model, --effort)
+                            --prompt, --ticket, --model, --effort,
+                            --group, --no-group)
+                           Run from inside a fleet session with
+                           auto_group_sessions on, add and worktree put the
+                           new session in that session's sidebar group.
   fleet send <session> <message>  Send a message to a running session
                            (--wait: then wait for the turn and print the reply)
 

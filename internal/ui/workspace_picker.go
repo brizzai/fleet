@@ -151,6 +151,10 @@ type WorktreeDialog struct {
 	// credentials fail independently and one being broken says nothing about
 	// the other.
 	ticketsOff map[string]bool
+	// groupLabel names the session group the new session will join ("" =
+	// none). Rides the title line rather than a row of its own: the dialog
+	// has no height budget to spare (see renderBranchBlock).
+	groupLabel string
 }
 
 // NewWorktreeDialog creates a new worktree dialog.
@@ -526,6 +530,9 @@ func (d *WorktreeDialog) routeToInput(msg tea.Msg) (*WorktreeDialog, tea.Cmd) {
 	return d, cmd
 }
 
+// SetGroupLabel names the session group the next session joins ("" = none).
+func (d *WorktreeDialog) SetGroupLabel(label string) { d.groupLabel = label }
+
 // View renders the worktree dialog.
 func (d *WorktreeDialog) View() string {
 	var b strings.Builder
@@ -536,6 +543,7 @@ func (d *WorktreeDialog) View() string {
 		title += " — " + filepath.Base(d.repoPath)
 	}
 	b.WriteString(TitleStyle.Render(title))
+	b.WriteString(groupTitleSuffix(title, d.groupLabel, d.innerWidth()))
 	b.WriteString("\n\n")
 
 	if d.loading {
