@@ -5125,9 +5125,23 @@ func (h *Home) confirmDeleteOrigin(item SidebarItem) tea.Cmd {
 		}
 	}
 
-	details := []string{
-		fmt.Sprintf("Forgets %d checkout(s) · %d session(s)", len(checkouts), sessionCount),
+	// Inside a session group this reaches only the group's sessions here: the
+	// repo stays pinned and keeps its other sessions (deferDeleteRepo unpins a
+	// scoped checkout only when removing it from disk). Saying "forget the
+	// entire origin" there described a much bigger delete than the one it runs.
+	title, checkbox := "Forget entire origin?", "Yes, forget the whole origin group"
+	summary := fmt.Sprintf("Forgets %d checkout(s) · %d session(s)", len(checkouts), sessionCount)
+	nothingRemoved := "No directories removed — checkouts just un-tracked"
+	if scope != "" {
+		title, checkbox = "Delete sessions in this group?", "Yes, delete these sessions"
+		if len(destroyDirs) > 0 {
+			checkbox = "Yes, delete these sessions and worktrees"
+		}
+		summary = fmt.Sprintf("Deletes %d session(s) here", sessionCount)
+		nothingRemoved = "No directories removed — repo kept"
 	}
+
+	details := []string{summary}
 	if len(destroyDirs) > 0 {
 		details = append(details, fmt.Sprintf("Removes %d worktree director(ies) from disk", len(destroyDirs)))
 		// Only reassure about a main folder when a non-worktree checkout is
@@ -5136,7 +5150,7 @@ func (h *Home) confirmDeleteOrigin(item SidebarItem) tea.Cmd {
 			details = append(details, "Main repo folder kept")
 		}
 	} else {
-		details = append(details, "No directories removed — checkouts just un-tracked")
+		details = append(details, nothingRemoved)
 	}
 	if keptWorktrees > 0 {
 		details = append(details, fmt.Sprintf("Keeps %d worktree(s) used outside this %s", keptWorktrees, scopeNoun(scope)))
@@ -5163,10 +5177,10 @@ func (h *Home) confirmDeleteOrigin(item SidebarItem) tea.Cmd {
 		label = labelForOrigin(item.OriginKey)
 	}
 	h.logAction("delete origin", label, true)
-	h.confirmDialog.ShowDanger("Forget entire origin?", label, details, func() tea.Msg {
+	h.confirmDialog.ShowDanger(title, label, details, func() tea.Msg {
 		return originDeleteMsg{targets: targets}
 	})
-	h.confirmDialog.RequireCheckbox("Yes, forget the whole origin group")
+	h.confirmDialog.RequireCheckbox(checkbox)
 
 	// Best-effort: list the dev processes that removing the worktrees will
 	// force-stop. Aggregate across every worktree under the origin into the one
@@ -9936,12 +9950,19 @@ func (h *Home) originContextMenu() (string, []ContextMenuItem) {
 		allowed.Enabled = true
 	}
 
+	// Inside a session group the delete reaches only that group's sessions
+	// (confirmDeleteOrigin's scoped wording), not the whole origin.
+	deleteLabel := "Forget Origin Group"
+	if item.GroupID != "" {
+		deleteLabel = "Delete Sessions Here"
+	}
+
 	items := []ContextMenuItem{
 		{ID: "toggle_group", Label: expand, Shortcut: "⏎", Enabled: true},
 		{ID: "new_worktree", Label: "New Worktree Session", Shortcut: "w", Key: "w", Enabled: true},
 		allowed,
 		h.snoozeMenuItem(),
-		{ID: "delete_at_cursor", Label: "Forget Origin Group", Shortcut: "d", Key: "d", Enabled: true},
+		{ID: "delete_at_cursor", Label: deleteLabel, Shortcut: "d", Key: "d", Enabled: true},
 	}
 	return "origin: " + item.OriginLabel, items
 }
