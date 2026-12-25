@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -136,8 +137,13 @@ type Session struct {
 	// step as far as a relaunch is concerned: Restart takes it before starting,
 	// so a resume that lands between the check and the kill waits for the kill
 	// instead of having its new agent killed by it.
-	teardownMu   sync.Mutex
-	forkParentID string // parent's claude session id while this fork hasn't diverged yet; lets us adopt the fork's own id deterministically (cleared on divergence)
+	teardownMu sync.Mutex
+	// statusObserved is set once this process has run UpdateStatus on the
+	// session, i.e. its status is no longer only what the row said at load. A
+	// session loaded as idle may be running a turn a CLI started while fleet
+	// was closed, so anything that kills on "at rest" checks this first.
+	statusObserved atomic.Bool
+	forkParentID   string // parent's claude session id while this fork hasn't diverged yet; lets us adopt the fork's own id deterministically (cleared on divergence)
 
 	// Negative cache for the rotation check, keyed by the FOREIGN session id that
 	// was rejected. A persistent foreign id (a nested agent) would otherwise rescan
@@ -1184,10 +1190,13 @@ func (s *Session) negCacheRotation(owner, foreign string, foreignPID int) {
 // Restart kills and recreates the tmux session with the same config.
 func (s *Session) Restart() error {
 	debuglog.Logger.Info("session restart", "id", s.ID, "title", s.Title)
-	// Wait out a suspend that is mid-kill (see teardownMu).
+	// Register under teardownMu: it waits out a suspend that is mid-kill, and a
+	// suspend that takes the mutex after us sees the relaunch and skips its kill
+	// (SuspendMarked). Registering after releasing it would leave a gap where a
+	// marked suspend kills the tmux session this restart just started.
 	s.teardownMu.Lock()
-	s.teardownMu.Unlock() //nolint:staticcheck // empty critical section: a barrier, not a guard
 	s.beginRelaunch()
+	s.teardownMu.Unlock()
 	defer s.endRelaunch()
 	// Resolve the id to resume BEFORE clearHookState() wipes the rejection state it
 	// is derived from. Otherwise a session frozen on a dead conversation restarts
@@ -1368,6 +1377,14 @@ func (s *Session) MarkSuspendedIfAtRest() (prior Status, ok bool) {
 	s.Status = StatusSuspended
 	return prior, true
 }
+
+// StatusObserved reports whether this process has checked the session's
+// status itself since loading it (see statusObserved).
+func (s *Session) StatusObserved() bool { return s.statusObserved.Load() }
+
+// MarkStatusObserved records a status check this process made. UpdateStatus
+// calls it; tests that seed a status directly call it to stand in for one.
+func (s *Session) MarkStatusObserved() { s.statusObserved.Store(true) }
 
 // CanSuspend reports, without acting, what MarkSuspendedIfAtRest would decide.
 func (s *Session) CanSuspend() bool {
@@ -1613,6 +1630,7 @@ func (s *Session) UpdateStatus() {
 	if relaunching {
 		return
 	}
+	defer s.MarkStatusObserved()
 
 	if !s.IsAlive() {
 		s.SetStatus(StatusError)

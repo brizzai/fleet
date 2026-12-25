@@ -362,7 +362,9 @@ func TestClearIndefiniteSessionSnoozeKeepsATimedOne(t *testing.T) {
 	if err := db.ClearIndefiniteSessionSnooze(row.ID); err != nil {
 		t.Fatalf("clear forever: %v", err)
 	}
-	if until, _, _, _ := db.LoadSessionSnooze(row.ID); !until.IsZero() {
+	if until, _, ok, err := db.LoadSessionSnooze(row.ID); err != nil || !ok {
+		t.Fatalf("read cleared row: ok=%v err=%v", ok, err)
+	} else if !until.IsZero() {
 		t.Errorf("indefinite snooze not cleared: %v", until)
 	}
 
@@ -373,7 +375,9 @@ func TestClearIndefiniteSessionSnoozeKeepsATimedOne(t *testing.T) {
 	if err := db.ClearIndefiniteSessionSnooze(row.ID); err != nil {
 		t.Fatalf("clear timed: %v", err)
 	}
-	if until, _, _, _ := db.LoadSessionSnooze(row.ID); !until.Equal(timed) {
+	if until, _, ok, err := db.LoadSessionSnooze(row.ID); err != nil || !ok {
+		t.Fatalf("read timed row: ok=%v err=%v", ok, err)
+	} else if !until.Equal(timed) {
 		t.Errorf("timed snooze = %v, want %v kept", until, timed)
 	}
 }

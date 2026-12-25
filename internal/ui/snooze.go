@@ -257,11 +257,15 @@ func (h *Home) applySnoozeUntil(sc snoozeScope, until time.Time, durationID stri
 // common wake path — see the startup reconciliation in loadSessions), i.e. a
 // schema change on snoozed_groups for a fairly small nicety.
 func (h *Home) clearSnooze(sc snoozeScope) {
+	var err error
 	if sc.session != nil {
-		h.clearSessionSnooze(sc.session)
-	} else {
-		h.clearGroupSnooze(sc.groupKey)
+		err = h.clearSessionSnooze(sc.session)
+	} else if err = h.clearGroupSnooze(sc.groupKey); err == nil {
 		h.setExpanded(sc.groupKey, true)
+	}
+	if err != nil {
+		h.setError("snooze_persist_failed", fmt.Errorf("couldn't wake %s: %w", sc.label, err))
+		return
 	}
 	h.rebuildFlatItems()
 	h.logAction("wake "+sc.kind, sc.label, true)
@@ -298,7 +302,9 @@ func (h *Home) wakeSnoozed() bool {
 	}
 	for key, until := range h.groupSnooze {
 		if until.IsZero() || !until.After(now) {
-			h.clearGroupSnooze(key)
+			if h.clearGroupSnooze(key) != nil {
+				continue // kept in memory; the next sweep retries
+			}
 			// Symmetric with the auto-collapse in applySnooze.
 			h.setExpanded(key, true)
 			changed = true
@@ -312,11 +318,14 @@ func (h *Home) wakeSnoozed() bool {
 }
 
 // clearSessionSnooze drops a session's own snooze from memory and its row.
-func (h *Home) clearSessionSnooze(s *session.Session) {
-	s.SetSnoozedUntil(time.Time{})
+// Row first, as clearGroupSnooze: on a failed write the snooze stays.
+func (h *Home) clearSessionSnooze(s *session.Session) error {
 	if err := h.storage.SetSessionSnooze(s.ID, time.Time{}); err != nil {
 		debuglog.Logger.Error("failed to clear session snooze", "id", s.ID, "err", err)
+		return err
 	}
+	s.SetSnoozedUntil(time.Time{})
+	return nil
 }
 
 // expireSessionSnooze clears a session's own lapsed deadline and, if the
@@ -335,7 +344,9 @@ func (h *Home) clearSessionSnooze(s *session.Session) {
 // simply doesn't stick — the worker's no-hook path settles it back to idle
 // within a cycle — which is harmless and identical on both paths.
 func (h *Home) expireSessionSnooze(s *session.Session) {
-	h.clearSessionSnooze(s)
+	if h.clearSessionSnooze(s) != nil {
+		return // kept; the next sweep retries
+	}
 	if s.GetStatus() == session.StatusIdle {
 		h.flagUnread(s)
 	}

@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -64,8 +65,12 @@ func snoozeUmbrellaKeys(groupID, originKey, repo string) []string {
 	return append([]string{GroupExpandKey(groupID)}, keys...)
 }
 
-// wantsPark is parkIntent against this Home's group snoozes.
+// wantsPark is parkIntent against this Home's group snoozes. A session's own
+// indefinite snooze answers without resolving its repo.
 func (h *Home) wantsPark(s *session.Session) bool {
+	if session.IsSnoozeForever(s.SnoozedUntil()) {
+		return true
+	}
 	originOf, _ := h.originResolvers()
 	repo := session.GetRepoRoot(s.ProjectPath)
 	return parkIntent(s, sessionGroupOf(s, h.knownGroups()), originOf(repo), repo, h.groupSnooze, h.groupSnoozedAt)
@@ -91,13 +96,12 @@ func (h *Home) parkSkipSet() map[string]bool {
 // limits it to some sessions (nil = all): picking a snooze parks only what it
 // covers, so the toast that follows counts only that.
 //
-// It waits for the status worker's first completed pass: until then a status
-// may still be the one loaded from the row, and a session that row calls
-// finished may already be running a turn a CLI started while fleet was closed.
+// A session is a candidate only once the status worker has checked it in this
+// process (StatusObserved): until then its status is the one loaded from the
+// row, and a session that row calls finished may already be running a turn a
+// CLI started while fleet was closed. The worker refreshes a few sessions per
+// cycle, so one completed cycle says nothing about the rest.
 func (h *Home) parkSnoozedNow(scope func(*session.Session) bool) tea.Cmd {
-	if h.lastWorkerCycleNano.Load() == 0 {
-		return nil
-	}
 	if err := h.refreshIndefiniteSnoozes(); err != nil {
 		debuglog.Logger.Error("park: re-read snoozes", "err", err)
 		return nil // stale state is no basis for a kill; the next sweep retries
@@ -108,7 +112,7 @@ func (h *Home) parkSnoozedNow(scope func(*session.Session) bool) tea.Cmd {
 		if scope != nil && !scope(s) {
 			continue
 		}
-		if skip[s.ID] || !s.CanSuspend() || !h.wantsPark(s) {
+		if skip[s.ID] || !s.StatusObserved() || !s.CanSuspend() || !h.wantsPark(s) {
 			continue
 		}
 		if !h.adoptSessionRow(s) || !h.wantsPark(s) {
@@ -144,6 +148,8 @@ func (h *Home) refreshIndefiniteSnoozes() error {
 		switch {
 		case !ok:
 			h.dropGroupSnooze(key)
+			// Undo the snooze's auto-collapse, as a local wake does.
+			h.setExpanded(key, true)
 			changed = true
 		case !session.IsSnoozeForever(stored):
 			h.groupSnooze[key] = stored
@@ -225,23 +231,31 @@ func (h *Home) parkNote(sc snoozeScope) string {
 		switch {
 		case s.GetClaudeSessionID() == "":
 			unresumable++
-		case !skip[s.ID] && s.CanSuspend():
+		case !skip[s.ID] && s.StatusObserved() && s.CanSuspend():
 			now++
 		default:
 			later++
 		}
 	}
+	var parts []string
 	switch {
-	case now > 0 && later+unresumable > 0:
-		return " · the rest suspend once idle"
-	case now > 0:
-		return ""
+	case later > 0 && now > 0:
+		parts = append(parts, "others suspend once idle")
 	case later > 0:
-		return " · suspends once idle"
-	case unresumable > 0:
-		return " · stays running: nothing to resume yet"
+		parts = append(parts, "suspends once idle")
 	}
-	return ""
+	switch {
+	case unresumable > 0 && now+later == 0:
+		parts = append(parts, "stays running: nothing to resume yet")
+	case unresumable == 1:
+		parts = append(parts, "1 stays running: nothing to resume yet")
+	case unresumable > 1:
+		parts = append(parts, fmt.Sprintf("%d stay running: nothing to resume yet", unresumable))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return " · " + strings.Join(parts, " · ")
 }
 
 // wakeNote is the tail of the "Woke …" toast: resume is lazy, so a wake that

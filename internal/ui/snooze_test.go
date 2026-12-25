@@ -729,8 +729,8 @@ func TestMaybeWakeSnoozedExpires(t *testing.T) {
 	}
 
 	// Throttled: an immediate second call must not re-run.
-	if h.snoozeSweepDue(time.Now()) && h.wakeSnoozed() {
-		t.Error("sweep ran again inside its throttle interval")
+	if h.snoozeSweepDue(time.Now()) {
+		t.Error("sweep was due again inside its throttle interval")
 	}
 }
 

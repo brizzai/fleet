@@ -2363,7 +2363,10 @@ func (h *Home) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					h.groupSnoozedAt[key] = snoozedAt[key]
 					continue
 				}
-				h.clearGroupSnooze(key)
+				if h.clearGroupSnooze(key) != nil {
+					h.groupSnooze[key] = until // the live sweep retries
+					continue
+				}
 				// Undo the auto-collapse, exactly as wakeSnoozed does on
 				// the live path. Without this the two wake paths disagree: a
 				// "Tomorrow" snooze — the preset most likely to span a restart —
@@ -6029,11 +6032,11 @@ func (h *Home) handleExternalRelaunches(msg externalRelaunchMsg) (tea.Model, tea
 			// `fleet resume` / a `fleet send` wake picked the session back up.
 			// Ending its own "until I wake it" snooze and marking it accessed
 			// (which exempts it from a parked group's sweep) keep it from
-			// being suspended again the moment it settles. Memory only: the
-			// CLI's persistRelaunch already wrote both to the row.
-			if session.IsSnoozeForever(s.SnoozedUntil()) {
-				s.SetSnoozedUntil(time.Time{})
-			}
+			// being suspended again the moment it settles. The CLI's
+			// persistRelaunch already wrote both to the row, so adopt the row
+			// rather than clearing memory: a snooze set here after the CLI's
+			// write (and before this message) is in the row too, and survives.
+			h.adoptSessionRow(s)
 			s.MarkAccessed()
 		}
 		changed = true
@@ -6404,23 +6407,37 @@ func (h *Home) forgetCollapse(repoPath string) {
 // row behind, and a worktree later created at the same path is born muted —
 // dimmed, skipped by Space, absent from the pills — with a countdown nobody set.
 func (h *Home) forgetSnooze(repoPath string) {
-	h.clearGroupSnooze(repoPath)
+	h.forgetGroupSnooze(repoPath)
 	origin := h.originOf(repoPath)
 	if origin == "" || h.originHasCheckoutExcept(origin, repoPath) {
 		return
 	}
-	h.clearGroupSnooze(OriginExpandKey(origin))
+	h.forgetGroupSnooze(OriginExpandKey(origin))
 }
 
 // clearGroupSnooze drops a group key's snooze from memory and storage. No-op
 // when the key isn't snoozed, so it's safe on every delete path.
-func (h *Home) clearGroupSnooze(key string) {
+func (h *Home) clearGroupSnooze(key string) error {
 	if key == "" {
-		return
+		return nil
 	}
-	h.dropGroupSnooze(key)
+	// Row first: an "until I wake it" snooze has no deadline to clear it
+	// later, so dropping it from memory on a failed write would show it woken
+	// until the next launch brought it back (and parked it again).
 	if err := h.storage.SetGroupSnooze(key, time.Time{}); err != nil {
 		debuglog.Logger.Error("failed to clear group snooze", "key", key, "err", err)
+		return err
+	}
+	h.dropGroupSnooze(key)
+	return nil
+}
+
+// forgetGroupSnooze drops a group's snooze for a group or checkout being
+// forgotten: from memory whatever the row write does (it logs its own
+// failure), since nothing is left to render it.
+func (h *Home) forgetGroupSnooze(key string) {
+	if h.clearGroupSnooze(key) != nil {
+		h.dropGroupSnooze(key)
 	}
 }
 

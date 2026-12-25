@@ -9,12 +9,10 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// newParkTestHome is a persisted Home whose status worker counts as having
-// completed a pass, since parking waits for one.
+// newParkTestHome is a persisted Home: the park sweep re-reads rows.
 func newParkTestHome(t *testing.T) (*Home, *session.StateDB) {
 	t.Helper()
 	h := newPersistTestHome(t)
-	h.lastWorkerCycleNano.Store(1)
 	return h, h.storage
 }
 
@@ -42,12 +40,13 @@ func saveRows(t *testing.T, storage *session.StateDB, ss ...*session.Session) {
 	}
 }
 
-// parkable builds a session that is at rest and resumable, so the only thing
-// deciding whether it parks is the snooze under test.
+// parkable builds a session that is at rest, resumable and status-checked, so
+// the only thing deciding whether it parks is the snooze under test.
 func parkable(title, repo string, status session.Status) *session.Session {
 	s := session.NewSession(title, repo)
 	s.SetStatus(status)
 	s.ClaudeSessionID = "conv-" + title
+	s.MarkStatusObserved()
 	return s
 }
 
@@ -167,22 +166,24 @@ func TestParkSkipsWhatTheUserIsUsing(t *testing.T) {
 	}
 }
 
-// TestParkWaitsForTheFirstWorkerPass: before the status worker has run, a
-// status is still the row's, and a row saying finished may hide a turn a CLI
-// started while fleet was closed.
-func TestParkWaitsForTheFirstWorkerPass(t *testing.T) {
+// TestParkWaitsForAStatusCheck: until the status worker has checked a session
+// in this process, its status is still the row's, and a row saying finished
+// may hide a turn a CLI started while fleet was closed. The worker checks a
+// few sessions per cycle, so this is per session, not "one cycle ran".
+func TestParkWaitsForAStatusCheck(t *testing.T) {
 	h, storage := newParkTestHome(t)
-	h.lastWorkerCycleNano.Store(0)
-	s := parkable("own", "/tmp/park-boot", session.StatusFinished)
+	s := session.NewSession("own", "/tmp/park-boot")
+	s.SetStatus(session.StatusFinished)
+	s.ClaudeSessionID = "conv-own"
 	s.SetSnoozedUntil(session.SnoozeForever)
 	h.sessions = []*session.Session{s}
 	saveRows(t, storage, s)
 	if cmd := h.parkSnoozedNow(nil); cmd != nil {
-		t.Error("parked before the status worker's first pass")
+		t.Error("parked a session whose status was never checked")
 	}
-	h.lastWorkerCycleNano.Store(1)
+	s.MarkStatusObserved()
 	if cmd := h.parkSnoozedNow(nil); cmd == nil {
-		t.Error("did not park once the worker had run")
+		t.Error("did not park once its status was checked")
 	}
 }
 
@@ -235,6 +236,7 @@ func TestRefreshAdoptsAGroupWokenElsewhere(t *testing.T) {
 	h.sessions = []*session.Session{member}
 	saveRows(t, storage, member)
 	snoozeGroup(t, h, repo, past.Add(time.Minute))
+	h.setExpanded(repo, false) // the snooze collapsed it
 
 	if err := storage.SetGroupSnooze(repo, time.Time{}); err != nil { // the other process's wake
 		t.Fatal(err)
@@ -247,6 +249,9 @@ func TestRefreshAdoptsAGroupWokenElsewhere(t *testing.T) {
 	}
 	if _, still := h.groupSnoozedAt[repo]; still {
 		t.Error("the woken group's snoozed_at stayed in memory")
+	}
+	if !h.repoExpanded[repo] {
+		t.Error("the woken group stayed collapsed with no snooze to explain it")
 	}
 }
 
@@ -395,8 +400,9 @@ func TestResumeEndsIndefiniteSnooze(t *testing.T) {
 // wakes the session too; the TUI must drop its in-memory snooze when it adopts
 // the relaunch, or its next sweep would suspend what the CLI just resumed.
 func TestExternalRelaunchEndsIndefiniteSnooze(t *testing.T) {
-	h, _ := newParkTestHome(t)
+	h, storage := newParkTestHome(t)
 	s := parkable("parked", "/tmp/park-ext", session.StatusSuspended)
+	saveRows(t, storage, s) // the CLI's persistRelaunch cleared the row
 	s.SetSnoozedUntil(session.SnoozeForever)
 	h.sessions = []*session.Session{s}
 	h.sessionByID = map[string]*session.Session{s.ID: s}
@@ -406,6 +412,25 @@ func TestExternalRelaunchEndsIndefiniteSnooze(t *testing.T) {
 	}}})
 	if !s.SnoozedUntil().IsZero() {
 		t.Errorf("externally relaunched session kept snooze %v", s.SnoozedUntil())
+	}
+}
+
+// TestExternalRelaunchKeepsASnoozeSetSince: the user snoozed the session
+// again after the CLI cleared the row but before this TUI handled the
+// relaunch. The row holds the new snooze, and adopting the row keeps it.
+func TestExternalRelaunchKeepsASnoozeSetSince(t *testing.T) {
+	h, storage := newParkTestHome(t)
+	s := parkable("resnoozed", "/tmp/park-ext2", session.StatusSuspended)
+	s.SetSnoozedUntil(session.SnoozeForever)
+	saveRows(t, storage, s)
+	h.sessions = []*session.Session{s}
+	h.sessionByID = map[string]*session.Session{s.ID: s}
+
+	h.handleExternalRelaunches(externalRelaunchMsg{changes: []externalRelaunch{{
+		id: s.ID, fromTmux: s.TmuxSessionName, tmuxSession: "fleet_elsewhere",
+	}}})
+	if !session.IsSnoozeForever(s.SnoozedUntil()) {
+		t.Errorf("a snooze newer than the relaunch was cleared: %v", s.SnoozedUntil())
 	}
 }
 
@@ -456,7 +481,7 @@ func TestIndefiniteGroupSnoozeParksMembers(t *testing.T) {
 
 	sc := snoozeScope{groupKey: repo, label: "park-group", kind: "checkout"}
 	h.applySnoozeUntil(sc, session.SnoozeForever, snoozeIndefiniteID)
-	if !strings.Contains(h.infoMsg, "until you wake it") || !strings.Contains(h.infoMsg, "the rest suspend once idle") {
+	if !strings.Contains(h.infoMsg, "until you wake it") || !strings.Contains(h.infoMsg, "others suspend once idle") {
 		t.Errorf("toast = %q", h.infoMsg)
 	}
 	if h.parkSnoozedNow(nil) == nil || idle.GetStatus() != session.StatusSuspended {
@@ -635,5 +660,69 @@ func TestParkFollowsSessionGroupScope(t *testing.T) {
 				t.Errorf("inSnoozeScope = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestParkNoteSeparatesUnresumable: a session with no conversation id can't be
+// suspended at all, so it must not be folded into "suspends once idle" — that
+// is a promise about sessions that only need to settle.
+func TestParkNoteSeparatesUnresumable(t *testing.T) {
+	const repo = "/tmp/park-note"
+	past := time.Now().Add(-time.Hour)
+	mk := func(title string, st session.Status, resumable bool) *session.Session {
+		s := parkable(title, repo, st)
+		if !resumable {
+			s.ClaudeSessionID = ""
+		}
+		s.CreatedAt, s.LastAccessedAt = past, past
+		return s
+	}
+	cases := []struct {
+		name string
+		ss   []*session.Session
+		want string
+	}{
+		{"idle only", []*session.Session{mk("a", session.StatusIdle, true)}, ""},
+		{"busy only", []*session.Session{mk("a", session.StatusRunning, true)}, " · suspends once idle"},
+		{"no id only", []*session.Session{mk("a", session.StatusIdle, false)}, " · stays running: nothing to resume yet"},
+		{"idle + no id", []*session.Session{mk("a", session.StatusIdle, true), mk("b", session.StatusIdle, false)},
+			" · 1 stays running: nothing to resume yet"},
+		{"all three", []*session.Session{
+			mk("a", session.StatusIdle, true), mk("b", session.StatusRunning, true),
+			mk("c", session.StatusIdle, false), mk("d", session.StatusIdle, false),
+		}, " · others suspend once idle · 2 stay running: nothing to resume yet"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _ := newParkTestHome(t)
+			h.sessions = tc.ss
+			snoozeGroup(t, h, repo, time.Now())
+			if got := h.parkNote(snoozeScope{groupKey: repo, kind: "checkout"}); got != tc.want {
+				t.Errorf("parkNote = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestFailedWakeKeepsTheSnooze: an "until I wake it" snooze has no deadline to
+// clear it later, so a wake whose row write failed must not show the session
+// woken — the next launch would bring the snooze back and park it again.
+func TestFailedWakeKeepsTheSnooze(t *testing.T) {
+	h, storage := newParkTestHome(t)
+	s := parkable("own", "/tmp/park-failwake", session.StatusIdle)
+	s.SetSnoozedUntil(session.SnoozeForever)
+	h.sessions = []*session.Session{s}
+	saveRows(t, storage, s)
+	storage.Close() // every write now fails
+
+	h.clearSnooze(snoozeScope{session: s, label: "own", kind: "session"})
+	if !session.IsSnoozeForever(s.SnoozedUntil()) {
+		t.Error("the snooze was dropped from memory though the row still holds it")
+	}
+	if strings.Contains(h.infoMsg, "Woke") {
+		t.Errorf("reported a wake that didn't persist: %q", h.infoMsg)
+	}
+	if h.err == nil {
+		t.Error("the failed wake was not reported")
 	}
 }
