@@ -417,7 +417,7 @@ func (h *Home) dropGroup(id string) {
 	}
 	for key := range h.groupSnooze {
 		if key == prefix || strings.HasPrefix(key, prefix+"|") {
-			h.clearGroupSnooze(key)
+			h.forgetGroupSnooze(key)
 		}
 	}
 }
@@ -516,7 +516,7 @@ func (h *Home) forgetScopedState(scope, repo string) {
 	}
 	key := scopedKey(scope, repo)
 	h.clearCollapse(key)
-	h.clearGroupSnooze(key)
+	h.forgetGroupSnooze(key)
 	origin := h.originOf(repo)
 	if origin == "" {
 		return
@@ -528,7 +528,7 @@ func (h *Home) forgetScopedState(scope, repo string) {
 	}
 	originKey := scopedKey(scope, OriginExpandKey(origin))
 	h.clearCollapse(originKey)
-	h.clearGroupSnooze(originKey)
+	h.forgetGroupSnooze(originKey)
 }
 
 // forgetScopedStateIfLeft runs forgetScopedState once group scope no longer
